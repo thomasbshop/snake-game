@@ -18,6 +18,7 @@ SPEED_INCREMENT_BY = 1
 
 # Gameplay options
 WRAP_EDGES_DEFAULT = True  # When True, snake wraps around screen edges
+OBSTACLE_COUNT_DEFAULT = 15  # Number of random obstacles to place each game
 
 # High score persistence
 HIGHSCORE_FILE = os.path.join(os.path.dirname(__file__), "highscore.txt")
@@ -35,6 +36,7 @@ GRAY = (30, 30, 30)
 GREEN = (0, 200, 0)
 RED = (220, 20, 60)
 YELLOW = (255, 215, 0)
+BLUE = (65, 105, 225)
 
 # Directions as (dx, dy)
 DIRS = {
@@ -86,6 +88,13 @@ def draw_food(surface, food):
     pygame.draw.rect(surface, RED, rect)
 
 
+def draw_obstacles(surface, obstacles):
+    for (ox, oy) in obstacles:
+        rect = pygame.Rect(ox * CELL_SIZE, oy * CELL_SIZE, CELL_SIZE, CELL_SIZE)
+        pygame.draw.rect(surface, BLUE, rect)
+        pygame.draw.rect(surface, BLACK, rect, 1)
+
+
 def draw_hud(surface, font, score, fps):
     text = font.render(f"Score: {score}  Speed: {fps}", True, WHITE)
     surface.blit(text, (10, 10))
@@ -126,6 +135,19 @@ def compute_next_head(head, direction, wrap_edges):
         x %= GRID_COLS
         y %= GRID_ROWS
     return (x, y)
+
+
+def generate_obstacles(occupied: set, count: int) -> set:
+    # Generate a set of obstacle cells not in occupied
+    obstacles = set()
+    attempts = 0
+    max_attempts = count * 20
+    while len(obstacles) < count and attempts < max_attempts:
+        attempts += 1
+        c = (random.randint(0, GRID_COLS - 1), random.randint(0, GRID_ROWS - 1))
+        if c not in occupied and c not in obstacles:
+            obstacles.add(c)
+    return obstacles
 
 
 def load_highscore(path: str) -> int:
@@ -203,12 +225,15 @@ def main():
             (center[0] - 2, center[1]),
         ]
         direction = DIRS["RIGHT"]
-        food = random_empty_cell(set(snake))
+        # Place obstacles avoiding the initial snake
+        obstacles = generate_obstacles(set(snake), OBSTACLE_COUNT_DEFAULT)
+        # Place food avoiding snake and obstacles
+        food = random_empty_cell(set(snake) | obstacles)
         score = 0
         fps = FPS_START
-        return snake, direction, food, score, fps
+        return snake, direction, food, score, fps, obstacles
 
-    snake, direction, food, score, fps = reset_game()
+    snake, direction, food, score, fps, obstacles = reset_game()
     game_over = False
     paused = False
     wrap_edges = WRAP_EDGES_DEFAULT
@@ -235,7 +260,7 @@ def main():
                     paused = not paused
 
                 if event.key == pygame.K_r and game_over:
-                    snake, direction, food, score, fps = reset_game()
+                    snake, direction, food, score, fps, obstacles = reset_game()
                     game_over = False
                     paused = False
 
@@ -272,6 +297,13 @@ def main():
                     if score > best_score:
                         best_score = score
                         save_highscore(HIGHSCORE_FILE, best_score)
+                # Check collisions with obstacles
+                elif next_head in obstacles:
+                    game_over = True
+                    safe_play(game_over_sound)
+                    if score > best_score:
+                        best_score = score
+                        save_highscore(HIGHSCORE_FILE, best_score)
                 else:
                     # Eat
                     if next_head == food:
@@ -286,19 +318,20 @@ def main():
                         if score % SPEED_INCREMENT_EVERY == 0:
                             fps += SPEED_INCREMENT_BY
                         # New food
-                        food = random_empty_cell(set(snake))
+                        food = random_empty_cell(set(snake) | obstacles)
                     else:
                         step_snake(snake, next_head, grow=False)
 
         # Draw
         screen.fill((10, 10, 10))
         draw_grid(screen)
+        draw_obstacles(screen, obstacles)
         draw_food(screen, food)
         draw_snake(screen, snake)
         # HUD with mode indicator
         mode_label = "Wrap" if wrap_edges else "Walls"
         hud_text = font.render(
-            f"Score: {score}  Best: {best_score}  Speed: {fps}  Mode: {mode_label}",
+            f"Score: {score}  Best: {best_score}  Obst: {len(obstacles)}  Speed: {fps}  Mode: {mode_label}",
             True,
             WHITE,
         )
