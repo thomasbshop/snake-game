@@ -7,6 +7,9 @@ A classic Snake game implemented with Python and Pygame.
 - Food, scoring, and increasing speed
 - Game over on wall or self collision
 - Pause/resume (P) and restart (R)
+ - Optional wrap-around walls mode (toggle with T)
+ - High score (best) is saved locally
+ - Simple sound effects (eat, game over)
 
 ## Requirements
 - Python 3.8+
@@ -39,3 +42,18 @@ If you encounter an issue starting the display in WSL, run it on Windows Python 
 - P: Pause/Resume
 - R: Restart (after game over)
 - Esc: Quit
+ - T: Toggle Wrap/Walls mode
+
+## Troubleshooting (Windows)
+- If `python -m venv .venv` fails, try the Python launcher:
+	```powershell
+	py -m venv .venv
+	. .venv\Scripts\Activate.ps1
+	python --version
+	```
+- Ensure Python 3.8+ is installed from python.org and added to PATH.
+- If Pygame install fails, upgrade pip and try again:
+	```powershell
+	python -m pip install --upgrade pip
+	pip install -r requirements.txt
+	```

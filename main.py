@@ -1,5 +1,9 @@
 import sys
+import os
+import math
 import random
+from array import array
+from typing import Optional
 import pygame
 
 # --- Config ---
@@ -14,6 +18,15 @@ SPEED_INCREMENT_BY = 1
 
 # Gameplay options
 WRAP_EDGES_DEFAULT = True  # When True, snake wraps around screen edges
+
+# High score persistence
+HIGHSCORE_FILE = os.path.join(os.path.dirname(__file__), "highscore.txt")
+
+# Audio config (mono 16-bit)
+MIXER_FREQ = 44100
+MIXER_SIZE = -16  # signed 16-bit
+MIXER_CHANNELS = 1  # mono
+MIXER_BUFFER = 512
 
 # Colors
 BLACK = (0, 0, 0)
@@ -115,7 +128,54 @@ def compute_next_head(head, direction, wrap_edges):
     return (x, y)
 
 
+def load_highscore(path: str) -> int:
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return int(f.read().strip())
+    except Exception:
+        return 0
+
+
+def save_highscore(path: str, score: int) -> None:
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(str(max(0, int(score))))
+    except Exception:
+        # Non-fatal if we can't save
+        pass
+
+
+def make_tone(freq_hz: float, duration_ms: int, volume: float = 0.4) -> Optional[pygame.mixer.Sound]:
+    try:
+        sample_rate = MIXER_FREQ
+        n_samples = max(1, int(sample_rate * (duration_ms / 1000.0)))
+        amp = int(32767 * max(0.0, min(1.0, volume)))
+        buf = array('h')
+        two_pi_f = 2.0 * math.pi * float(freq_hz)
+        for i in range(n_samples):
+            t = i / sample_rate
+            sample = int(amp * math.sin(two_pi_f * t))
+            buf.append(sample)
+        return pygame.mixer.Sound(buffer=buf.tobytes())
+    except Exception:
+        return None
+
+
+def safe_play(snd: Optional[pygame.mixer.Sound]):
+    try:
+        if snd is not None:
+            snd.play()
+    except Exception:
+        # Audio failures should not crash the game
+        pass
+
+
 def main():
+    # Init audio first for lower latency
+    try:
+        pygame.mixer.pre_init(MIXER_FREQ, MIXER_SIZE, MIXER_CHANNELS, MIXER_BUFFER)
+    except Exception:
+        pass
     pygame.init()
     pygame.display.set_caption("Snake")
     screen = pygame.display.set_mode((WIDTH, HEIGHT))
@@ -123,6 +183,17 @@ def main():
 
     font = pygame.font.SysFont(None, 28)
     font_big = pygame.font.SysFont(None, 56)
+
+    # Prepare sounds (no external assets; synthesized tones)
+    try:
+        if not pygame.mixer.get_init():
+            pygame.mixer.init(MIXER_FREQ, MIXER_SIZE, MIXER_CHANNELS, MIXER_BUFFER)
+    except Exception:
+        pass
+
+    eat_sound = make_tone(880, 90, 0.35)
+    game_over_sound = make_tone(220, 280, 0.4)
+    toggle_sound = make_tone(660, 80, 0.3)
 
     def reset_game():
         center = (GRID_COLS // 2, GRID_ROWS // 2)
@@ -141,6 +212,7 @@ def main():
     game_over = False
     paused = False
     wrap_edges = WRAP_EDGES_DEFAULT
+    best_score = load_highscore(HIGHSCORE_FILE)
 
     while True:
         for event in pygame.event.get():
@@ -170,6 +242,7 @@ def main():
                 # Toggle wrap-around mode
                 if event.key == pygame.K_t and not game_over:
                     wrap_edges = not wrap_edges
+                    safe_play(toggle_sound)
 
                 if event.key == pygame.K_ESCAPE:
                     pygame.quit()
@@ -187,15 +260,28 @@ def main():
             # Check collisions with walls
             if (not wrap_edges) and is_out_of_bounds(next_head):
                 game_over = True
+                safe_play(game_over_sound)
+                if score > best_score:
+                    best_score = score
+                    save_highscore(HIGHSCORE_FILE, best_score)
             else:
                 # Check collisions with self (excluding tail if it will move)
                 if next_head in snake[:-1]:
                     game_over = True
+                    safe_play(game_over_sound)
+                    if score > best_score:
+                        best_score = score
+                        save_highscore(HIGHSCORE_FILE, best_score)
                 else:
                     # Eat
                     if next_head == food:
                         step_snake(snake, next_head, grow=True)
                         score += 1
+                        if score > best_score:
+                            best_score = score
+                            # Save opportunistically
+                            save_highscore(HIGHSCORE_FILE, best_score)
+                        safe_play(eat_sound)
                         # Increase speed every few foods
                         if score % SPEED_INCREMENT_EVERY == 0:
                             fps += SPEED_INCREMENT_BY
@@ -211,7 +297,11 @@ def main():
         draw_snake(screen, snake)
         # HUD with mode indicator
         mode_label = "Wrap" if wrap_edges else "Walls"
-        hud_text = font.render(f"Score: {score}  Speed: {fps}  Mode: {mode_label}", True, WHITE)
+        hud_text = font.render(
+            f"Score: {score}  Best: {best_score}  Speed: {fps}  Mode: {mode_label}",
+            True,
+            WHITE,
+        )
         screen.blit(hud_text, (10, 10))
 
         if paused and not game_over:
